@@ -1,61 +1,53 @@
-from multiprocessing import shared_memory, Process, Lock
-import array
+from multiprocessing import Process, Lock
+from multiprocessing import shared_memory
+import numpy as np
 
+def worker(shm_name, shape, dtype, index, lock):
+    #импорт внутри функции, так как дочерний процесс не увидит импортированную библиотеку в главном процессе
+    from multiprocessing import shared_memory
+    import numpy as np
 
-# Функция работника
-def square_worker(shared_name, lock, index):
-    # Соединяемся с разделяемой памятью
-    shm = shared_memory.SharedMemory(name=shared_name)
-    # Преобразовываем её в массив целых чисел
-    arr = array.array('i', shm.buf)
+    #подключение к общей памяти
+    shm = shared_memory.SharedMemory(name=shm_name)
 
-    # Блокируем доступ другим процессам
+    #создание массива
+    arr = np.ndarray(shape=shape, dtype=dtype, buffer=shm.buf)
+
+    #замок
     with lock:
-        # Берём число из заданного индекса
-        num = arr[index]
-        # Квадрат числа
-        squared_num = num * num
-        # Возвращаем результат назад в тот же индекс
-        arr[index] = squared_num
+        arr[index] = arr[index] ** 2
 
-    # Закрываем доступ к разделяемой памяти
     shm.close()
 
+if __name__ == '__main__':
 
-if __name__ == "__main__":
-    # Исходный массив данных
-    original_data = array.array('i', [1, 2, 3])
+    #массив
+    data = [1, 2, 3]
 
-    # Создаем разделяемую память подходящего размера
-    shm = shared_memory.SharedMemory(create=True, size=original_data.buffer_info()[1] * original_data.itemsize)
+    arr = np.array(data, dtype=np.int32)
 
-    # Копируем исходный массив в разделяемую память
-    shared_arr = array.array('i', shm.buf)
-    shared_arr[:] = original_data
+    #создание разделяемой памяти
+    shm = shared_memory.SharedMemory(create=True, size=arr.nbytes)
 
-    # Создаем замок (блокировку) для синхронизации доступа
+    #создание массива поверх SharedMemory
+    shared_arr = np.ndarray(arr.shape, dtype=arr.dtype, buffer=shm.buf)
+    shared_arr[:] = arr[:]
+
     lock = Lock()
 
-    # Списки процессов
+    #основной процесс
     processes = []
 
-    # Запускаем процессы
-    for idx in range(len(original_data)):
-        proc = Process(target=square_worker, args=(shm.name, lock, idx))
-        processes.append(proc)
-        proc.start()
+    for i in range(len(shared_arr)):
+        p = Process(target=worker,
+                    args=(shm.name, shared_arr.shape, shared_arr.dtype, i, lock))
+        processes.append(p)
+        p.start()
 
-    # Ждём завершение всех процессов
-    for proc in processes:
-        proc.join()
+    for p in processes:
+        p.join()
 
-    # Открываем разделяемую память снова для получения обновленных данных
-    updated_shared_arr = array.array('i', shm.buf)
+    print(f'Результат: {shared_arr}')
 
-    # Выводим результат
-    print("Исходный массив:", original_data)
-    print("Преобразованный массив:", updated_shared_arr)
-
-    # Убираем разделяемую память
     shm.close()
     shm.unlink()
